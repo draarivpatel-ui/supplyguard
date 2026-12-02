@@ -124,7 +124,204 @@ export function sourceHost(resolved) {
   } catch { return ''; }
 }
 
-const download = /\b(?:curl|wget)\b[^;\r\n]{0,600}?\|(?:\s*[^|;]{0,200}\|\s*)*(?:\s*(?:(?:sudo|doas|env|xargs|command|nohup|nice|ionice|stdbuf|timeout|busybox)(?:\s+\S+){0,3}|docker\s+run(?:\s+\S+){0,6}))*\s*(?:[A-Za-z0-9_./-]*\/)?(?:(?:ba|da|z|k|c|fi|tc)?sh|node|python[23]?|perl|ruby|php[0-9.]*|pwsh|powershell|deno|bun)(?=$|[\s;|&])/i;
+function regexWhitespace(code) {
+  return code === 9 || code === 10 || code === 11 || code === 12 || code === 13 || code === 32 ||
+    code === 160 || code === 0x1680 || (code >= 0x2000 && code <= 0x200a) || code === 0x2028 ||
+    code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x3000 || code === 0xfeff;
+}
+
+function asciiWord(code) {
+  return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+}
+
+function asciiLower(code) {
+  return code >= 65 && code <= 90 ? code + 32 : code;
+}
+
+function asciiAt(text, offset, word) {
+  if (offset + word.length > text.length) return false;
+  for (let i = 0; i < word.length; i += 1) {
+    if (asciiLower(text.charCodeAt(offset + i)) !== word.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+function wordBoundary(text, offset) {
+  const before = offset > 0 && asciiWord(text.charCodeAt(offset - 1));
+  const after = offset < text.length && asciiWord(text.charCodeAt(offset));
+  return before !== after;
+}
+
+function pathChar(code) {
+  return asciiWord(code) || code === 46 || code === 47 || code === 45;
+}
+
+const simpleWrappers = 'sudo doas env xargs command nohup nice ionice stdbuf timeout busybox'.split(' ');
+const shellNames = 'powershell python3 python2 python pwsh node perl ruby deno bun bash dash fish tcsh zsh ksh csh sh'.split(' ');
+
+function interpreterBoundary(text, offset, end) {
+  if (offset >= end) return true;
+  const code = text.charCodeAt(offset);
+  return code === 59 || code === 124 || code === 38;
+}
+
+function downloadPipeMatch(text) {
+  if (!text.includes('|') || !/curl|wget/i.test(text)) return false;
+  const length = text.length;
+  const whitespace = new Uint8Array(length + 1);
+  for (let i = 0; i < length; i += 1) whitespace[i] = regexWhitespace(text.charCodeAt(i)) ? 1 : 0;
+
+  const nextNonWhitespace = new Int32Array(length + 1);
+  nextNonWhitespace[length] = length;
+  for (let i = length - 1; i >= 0; i -= 1) nextNonWhitespace[i] = whitespace[i] ? nextNonWhitespace[i + 1] : i;
+
+  const nextPipeOrSemicolon = new Int32Array(length + 1);
+  nextPipeOrSemicolon[length] = length;
+  for (let i = length - 1; i >= 0; i -= 1) {
+    const code = text.charCodeAt(i);
+    nextPipeOrSemicolon[i] = code === 124 || code === 59 ? i : nextPipeOrSemicolon[i + 1];
+  }
+
+  const nextBreak = new Int32Array(length + 1);
+  nextBreak[length] = length;
+  for (let i = length - 1; i >= 0; i -= 1) {
+    const code = text.charCodeAt(i);
+    nextBreak[i] = code === 59 || code === 10 || code === 13 ? i : nextBreak[i + 1];
+  }
+
+  const tokenStarts = [];
+  const tokenEnds = [];
+  const tokenIndexAtOrAfter = new Int32Array(length + 1);
+  const tokenStartIndex = new Int32Array(length + 1);
+  const runEnd = new Int32Array(length + 1);
+  tokenStartIndex.fill(-1);
+  let offset = 0;
+  while (offset < length) {
+    if (whitespace[offset]) { offset += 1; continue; }
+    const start = offset;
+    while (offset < length && !whitespace[offset]) offset += 1;
+    const index = tokenStarts.length;
+    tokenStarts.push(start);
+    tokenEnds.push(offset);
+    tokenStartIndex[start] = index;
+    for (let i = start; i < offset; i += 1) runEnd[i] = offset;
+  }
+  const tokenCount = tokenStarts.length;
+  let nextToken = tokenCount;
+  tokenIndexAtOrAfter[length] = tokenCount;
+  for (let i = length - 1; i >= 0; i -= 1) {
+    if (tokenStartIndex[i] !== -1) nextToken = tokenStartIndex[i];
+    tokenIndexAtOrAfter[i] = nextToken;
+  }
+
+  const nextNonDigitDot = new Int32Array(length + 1);
+  nextNonDigitDot[length] = length;
+  for (let i = length - 1; i >= 0; i -= 1) {
+    const code = text.charCodeAt(i);
+    nextNonDigitDot[i] = (code >= 48 && code <= 57) || code === 46 ? nextNonDigitDot[i + 1] : i;
+  }
+
+  function fastInterpreterAt(position) {
+    if (position >= length || whitespace[position]) return false;
+    const end = runEnd[position];
+    for (const name of shellNames) {
+      if (!asciiAt(text, position, name)) continue;
+      if (interpreterBoundary(text, position + name.length, end)) return true;
+    }
+    if (asciiAt(text, position, 'php')) {
+      const stop = nextNonDigitDot[Math.min(position + 3, length)];
+      if (interpreterBoundary(text, stop, end)) return true;
+    }
+    return false;
+  }
+
+  const pathInterpreter = new Uint8Array(length + 1);
+  for (let i = length - 1; i >= 0; i -= 1) {
+    const code = text.charCodeAt(i);
+    if (!whitespace[i] && pathChar(code)) {
+      const end = runEnd[i];
+      pathInterpreter[i] = (code === 47 && fastInterpreterAt(i + 1)) ||
+        (i + 1 < end && pathInterpreter[i + 1]) ? 1 : 0;
+    }
+  }
+
+  function fastInterpreterInRange(start) {
+    return fastInterpreterAt(start) || Boolean(pathInterpreter[start]);
+  }
+
+  // tailPos[p]: the old pattern's tail
+  //   (?:\s*(?:W(?:\s+\S+){0,3}|docker\s+run(?:\s+\S+){0,6}))*\s*(?:[A-Za-z0-9_./-]*\/)?I(?=$|[\s;|&])
+  // matches starting exactly at non-whitespace position p. The last wrapper argument (\S+) may stop inside a
+  // token, so the next wrapper or the interpreter can start anywhere later in that token (sudo ~/bin/sh).
+  // Computed right to left in one pass, so the scan stays linear.
+  const tailPos = new Uint8Array(length + 1);
+  const interior = new Uint8Array(length + 1);
+  const lastArgOk = new Uint8Array(tokenCount + 1);
+
+  function argsReachTail(afterWord, maxArgs) {
+    if (tailPos[nextNonWhitespace[afterWord]]) return true;
+    if (afterWord >= length || !whitespace[afterWord]) return false;
+    const first = tokenIndexAtOrAfter[afterWord];
+    for (let k = 0; k < maxArgs && first + k < tokenCount; k += 1) {
+      if (lastArgOk[first + k]) return true;
+    }
+    return false;
+  }
+
+  for (let p = length - 1; p >= 0; p -= 1) {
+    if (whitespace[p]) continue;
+    let ok = fastInterpreterInRange(p);
+    if (!ok) {
+      for (const word of simpleWrappers) {
+        if (asciiAt(text, p, word) && argsReachTail(p + word.length, 3)) { ok = true; break; }
+      }
+    }
+    if (!ok && asciiAt(text, p, 'docker') && p + 6 < length && whitespace[p + 6]) {
+      const runAt = nextNonWhitespace[p + 6];
+      if (asciiAt(text, runAt, 'run') && argsReachTail(runAt + 3, 6)) ok = true;
+    }
+    tailPos[p] = ok ? 1 : 0;
+    interior[p] = tailPos[p] || (p + 1 < runEnd[p] && interior[p + 1]) ? 1 : 0;
+    const token = tokenStartIndex[p];
+    if (token !== -1) {
+      const end = tokenEnds[token];
+      lastArgOk[token] = tailPos[nextNonWhitespace[end]] || (p + 1 < end && interior[p + 1]) ? 1 : 0;
+    }
+  }
+
+  function tailAt(position) {
+    return Boolean(tailPos[nextNonWhitespace[position]]);
+  }
+
+  const carry = new Uint8Array(length + 1);
+  for (let position = length - 1; position >= 0; position -= 1) {
+    let ok = tailAt(position);
+    if (!ok) {
+      const start = nextNonWhitespace[position];
+      const stop = start < length ? nextPipeOrSemicolon[start] : length;
+      if (stop < length && text.charCodeAt(stop) === 124 && stop - start <= 200 && carry[stop + 1]) ok = true;
+    }
+    carry[position] = ok ? 1 : 0;
+  }
+
+  const goodPipePrefix = new Int32Array(length + 1);
+  for (let i = 0; i < length; i += 1) {
+    goodPipePrefix[i + 1] = goodPipePrefix[i] + (text.charCodeAt(i) === 124 && carry[i + 1] ? 1 : 0);
+  }
+
+  for (let offsetStart = 0; offsetStart < length; offsetStart += 1) {
+    const first = asciiLower(text.charCodeAt(offsetStart));
+    if (first !== 99 && first !== 119) continue;
+    const word = first === 99 ? 'curl' : 'wget';
+    if (!asciiAt(text, offsetStart, word) || !wordBoundary(text, offsetStart) || !wordBoundary(text, offsetStart + word.length)) continue;
+    const commandEnd = offsetStart + word.length;
+    const furthest = Math.min(length, commandEnd + 601, nextBreak[commandEnd]);
+    if (goodPipePrefix[furthest] - goodPipePrefix[commandEnd] > 0) return true;
+  }
+  return false;
+}
+
+const download = { test: text => downloadPipeMatch(text) };
 const decode = /\b(?:base64\s+(?:-d|--decode|-D)\b|atob\s*\(|FromBase64String\s*\(|b64decode\s*\(|certutil\s+(?:-\w+\s+)*-decode\b|openssl\s+enc\b[^;\r\n]{0,80}-(?:base64|d|a|A)\b|Buffer\s*\.\s*from\s*\([^)]{0,300}base64)/i;
 const sensitive = /\bprocess\s*(?:\.\s*env|\[\s*['"]env['"]\s*\])|(?:\.npmrc|\.ssh[/\\]|\.aws[/\\]credentials|credentials\.json)/i;
 const egress = /\b(?:curl|wget|fetch|XMLHttpRequest|https?\s*\.\s*(?:request|get))\b/i;
