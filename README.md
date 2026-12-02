@@ -8,7 +8,7 @@ audit, and SHA-256 attestation reports. Everything runs in the browser
 from local files: no external network requests, no install step, no build
 step.
 
-**Live demo:** [https://aariv.me/supplyguard/](https://aariv.me/supplyguard/)
+**Live demo:** [https://aariv.xyz/supplyguard/](https://aariv.xyz/supplyguard/)
 
 ## Run
 
