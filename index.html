@@ -24,6 +24,7 @@
     <h1 class="wordmark">SupplyGuard</h1>
   </div>
   <div class="top-actions">
+    <button type="button" id="judge-demo-button" aria-controls="judge-proof-card">Run 30s Judge Demo</button>
     <div class="exports" role="group" aria-label="Export analysis">
       <button type="button" data-export="sarif">SARIF</button>
       <button type="button" data-export="cyclonedx">CycloneDX</button>
@@ -39,6 +40,18 @@
   </div>
 </header>
 <main id="main-content" tabindex="-1">
+  <section class="proof-band" aria-label="Problem statement and live judge proof">
+    <p class="problem-statement">Teams cannot tell which dependency metadata signals should block a release because reachability, blast radius, policy impact, and evidence integrity are usually scattered across separate reviews.</p>
+    <article class="judge-proof-card" id="judge-proof-card" aria-live="polite" aria-atomic="true">
+      <div class="proof-topline">
+        <h2 class="proof-title">Live judge proof</h2>
+        <p id="judge-proof-status" class="proof-status">Ready for a live engine run.</p>
+      </div>
+      <p id="judge-proof-empty" class="proof-empty">Runs the bundled lifecycle scenario through the offline analyzer, counterfactual quarantine, policy gate, self-tests, and SHA-256 attestation verifier. Every number is computed at click time.</p>
+      <div id="judge-proof-metrics" class="proof-metrics"></div>
+    </article>
+  </section>
+
   <section class="scenario-strip" aria-label="Scenario selectors">
     <div id="scenarios"></div>
   </section>

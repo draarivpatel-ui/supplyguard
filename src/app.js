@@ -6,10 +6,12 @@ import { renderGraph } from './viz.js';
 import { blastRadius, dependents, exposurePaths, policyGate, sanitizePolicy, DEFAULT_POLICY } from './policy.js';
 import { diffAnalyses } from './diff.js';
 import { decodeBookmark, encodeBookmark, makeAttestation, runSelfTests, verifyAttestation } from './attest.js';
+import { sha256hex } from './sha256.js';
 
 const SEV_RANK = { high: 0, medium: 1, low: 2 };
 const THEME_MODES = ['auto', 'light', 'dark'];
 const TAB_IDS = ['policy', 'diff', 'verify'];
+const JUDGE_HOOK_RULES = new Set(['SG003', 'SG004', 'SG005', 'SG006']);
 
 const state = {
   presetId: null,
@@ -1427,6 +1429,97 @@ function applyTheme(mode) {
   } catch (_) {}
 }
 
+/* ---------- judge proof card ---------- */
+
+function setJudgeProofStatus(text, tone) {
+  if (!els.judgeProofStatus) return;
+  els.judgeProofStatus.textContent = text;
+  els.judgeProofStatus.classList.toggle('proof-verified', tone === 'verified');
+  els.judgeProofStatus.classList.toggle('proof-error', tone === 'error');
+  if (els.judgeProofCard) {
+    els.judgeProofCard.classList.toggle('proof-verified', tone === 'verified');
+    els.judgeProofCard.classList.toggle('proof-error', tone === 'error');
+  }
+}
+
+function clearJudgeProofMetrics() {
+  if (els.judgeProofMetrics) clear(els.judgeProofMetrics);
+}
+
+function appendJudgeMetric(label, value) {
+  if (!els.judgeProofMetrics) return;
+  const item = el('div', 'proof-metric');
+  item.append(el('span', 'proof-label', label), el('strong', 'proof-value', value));
+  els.judgeProofMetrics.append(item);
+}
+
+function appendJudgeProofNote(text) {
+  if (!els.judgeProofMetrics) return;
+  els.judgeProofMetrics.append(el('p', 'proof-note', text));
+}
+
+function runJudgeDemo() {
+  if (!els.judgeProofCard || !els.judgeProofMetrics) return;
+  const startedAt = Date.now();
+  if (els.judgeDemoButton) {
+    els.judgeDemoButton.disabled = true;
+    els.judgeDemoButton.textContent = 'Running Judge Demo';
+  }
+  setJudgeProofStatus('Computing live proof', '');
+  clearJudgeProofMetrics();
+  if (els.judgeProofEmpty) els.judgeProofEmpty.hidden = true;
+
+  try {
+    const model = loadPreset('lifecycle');
+    const baseline = analyze(model);
+    const hookFinding = baseline.findings.find(finding =>
+      finding.reachable && finding.points > 0 && JUDGE_HOOK_RULES.has(finding.ruleId));
+    if (!hookFinding) throw new Error('The analyzer did not produce a reachable lifecycle finding.');
+
+    const report = blastRadius(model, hookFinding.nodeId);
+    const baselineGate = policyGate(baseline, DEFAULT_POLICY).verdict;
+    const simulatedGate = policyGate(report.simulated, DEFAULT_POLICY).verdict;
+    const attestation = makeAttestation(baseline, { inputFingerprint: sha256hex(model.inputText) });
+    const verification = verifyAttestation(attestation.text);
+    const tamperedDocument = JSON.parse(attestation.text);
+    tamperedDocument.evidence.score = (tamperedDocument.evidence.score ?? 0) + 1;
+    const tamperVerification = verifyAttestation(JSON.stringify(tamperedDocument));
+    const selfTests = runSelfTests();
+    const passingSelfTests = selfTests.filter(item => item.ok).length;
+    const simulatedMetrics = report.simulated.metrics || {};
+    const elapsedMs = Math.max(0, Date.now() - startedAt);
+
+    appendJudgeMetric('Risk score', report.score.before + '/100 to ' + report.score.after + '/100');
+    appendJudgeMetric('Policy gate', baselineGate + ' to ' + simulatedGate);
+    appendJudgeMetric('Quarantine target', report.name + (report.version ? ' ' + report.version : ''));
+    appendJudgeMetric('Findings cleared', String(report.findings.cleared));
+    appendJudgeMetric('Reachable components', (baseline.metrics?.reachable ?? 0) + ' to ' + (simulatedMetrics.reachable ?? 0));
+    appendJudgeMetric('Exposure paths', String(report.paths.length));
+    appendJudgeMetric('SHA-256 attestation', verification.ok ? 'Verified ' + attestation.digest.slice(0, 12) : 'Failed');
+    appendJudgeMetric('Tamper test', tamperVerification.ok ? 'Missed' : 'Caught');
+    appendJudgeMetric('Engine self-tests', passingSelfTests + ' / ' + selfTests.length + ' pass');
+    appendJudgeMetric('Compute time', elapsedMs + ' ms');
+    appendJudgeProofNote(
+      'Synthetic lifecycle scenario computed at click time. Quarantine is counterfactual metadata simulation, and a zero score is not proof of safety. No network, registry, advisory feed, or artifact bytes were used.'
+    );
+
+    const proofOk = report.score.delta > 0 && report.findings.cleared > 0 &&
+      baselineGate !== simulatedGate && verification.ok && !tamperVerification.ok &&
+      passingSelfTests === selfTests.length;
+    setJudgeProofStatus(proofOk ? 'Live proof verified' : 'Proof needs review', proofOk ? 'verified' : 'error');
+  } catch (err) {
+    clearJudgeProofMetrics();
+    appendJudgeMetric('Demo status', 'Engine error');
+    appendJudgeProofNote('The judge demo could not complete. ' + (err && err.message ? err.message : err));
+    setJudgeProofStatus('Proof could not run', 'error');
+  } finally {
+    if (els.judgeDemoButton) {
+      els.judgeDemoButton.disabled = false;
+      els.judgeDemoButton.textContent = 'Run 30s Judge Demo';
+    }
+  }
+}
+
 /* ---------- boot ---------- */
 
 function buildScenarioButtons() {
@@ -1468,6 +1561,11 @@ function init() {
   els.panelDiff = document.getElementById('panel-diff');
   els.panelVerify = document.getElementById('panel-verify');
   els.bookmarkBtn = document.getElementById('bookmark-button');
+  els.judgeDemoButton = document.getElementById('judge-demo-button');
+  els.judgeProofCard = document.getElementById('judge-proof-card');
+  els.judgeProofStatus = document.getElementById('judge-proof-status');
+  els.judgeProofEmpty = document.getElementById('judge-proof-empty');
+  els.judgeProofMetrics = document.getElementById('judge-proof-metrics');
 
   buildScenarioButtons();
   buildPolicyPanel();
@@ -1516,6 +1614,7 @@ function init() {
   for (const b of document.querySelectorAll('[data-export]')) {
     b.addEventListener('click', () => onExport(b.dataset.export));
   }
+  els.judgeDemoButton?.addEventListener('click', runJudgeDemo);
   document.getElementById('print-button').addEventListener('click', () => window.print());
   els.bookmarkBtn.addEventListener('click', async () => {
     const ok = syncBookmark();

@@ -57,6 +57,12 @@ bookmarks). Two optional checks cover the rest:
 
 ## Workbench
 
+- **Run 30s Judge Demo**: the header control replays the synthetic lifecycle
+  scenario through the real analyzer, counterfactual quarantine, deterministic
+  policy gate, self-test catalog, and SHA-256 attestation verifier, then
+  publishes computed before-and-after metrics to an aria-live proof card. It
+  never mutates the loaded workbench state, and a zero score remains a risk
+  signal result rather than proof of safety.
 - **Policy gate**: five deterministic checks (install hooks, lookalike
   count, unpinned declarations, severity ceiling, license denylist) over
   reachable findings only. Each rule is off, warn, or block, and the

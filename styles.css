@@ -152,7 +152,7 @@ body{
 .exports button + button{ margin-left: -1px; }
 .exports button:hover{ background: var(--panel-2); color: var(--lime); }
 
-#theme-toggle, #shortcuts, #print-button{
+#judge-demo-button, #theme-toggle, #shortcuts, #print-button{
   background: var(--panel);
   border: 1px solid var(--line-strong);
   border-radius: 6px;
@@ -162,6 +162,9 @@ body{
   color: var(--ink-dim);
   cursor: pointer;
 }
+#judge-demo-button{ color: var(--lime); border-color: var(--lime); font-weight: 700; }
+#judge-demo-button:hover:not(:disabled){ background: var(--lime-soft); }
+#judge-demo-button:disabled{ cursor: wait; opacity: 0.65; }
 #print-button:hover{ color: var(--lime); border-color: var(--lime); }
 #theme-toggle[aria-pressed="true"],
 #shortcuts[aria-pressed="true"]{ color: var(--lime); border-color: var(--lime); }
@@ -192,6 +195,96 @@ input[type="text"], select{
   font: inherit;
   padding: 5px 8px;
   caret-color: var(--lime);
+}
+
+/* ---------- problem and judge proof ---------- */
+
+.proof-band{
+  display: grid;
+  grid-template-columns: minmax(280px, 0.9fr) minmax(0, 1.25fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.problem-statement{
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 16px 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-family: var(--serif);
+  font-size: clamp(1.12rem, 1.45vw, 1.5rem);
+  line-height: 1.32;
+  text-wrap: balance;
+}
+
+.judge-proof-card{
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 14px;
+}
+.judge-proof-card.proof-verified{ border-color: var(--lime); }
+.judge-proof-card.proof-error{ border-color: var(--coral); }
+
+.proof-topline{
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.proof-title{ font-size: 1.02rem; }
+.proof-status{
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--ink-dim);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 2px 9px;
+}
+.proof-status.proof-verified{ color: var(--lime); border-color: var(--lime); background: var(--lime-soft); }
+.proof-status.proof-error{ color: var(--coral); border-color: var(--coral); }
+.proof-empty{ margin: 0; font-size: 0.8rem; color: var(--ink-dim); max-width: 76ch; }
+
+.proof-metrics{
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.proof-metric{
+  min-width: 0;
+  background: var(--paper-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 7px 9px;
+}
+.proof-label{
+  display: block;
+  color: var(--ink-dim);
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+}
+.proof-value{
+  display: block;
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.84rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.proof-note{
+  grid-column: 1 / -1;
+  margin: 3px 0 0;
+  color: var(--ink-dim);
+  font-size: 0.77rem;
 }
 
 /* ---------- scenario strip ---------- */
@@ -780,6 +873,8 @@ summary{ min-height: 44px; display: inline-flex; align-items: center; border: 1p
 /* ---------- responsive ---------- */
 
 @media (max-width: 1080px){
+  .proof-band{ grid-template-columns: minmax(0, 1fr); }
+  .proof-metrics{ grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .status-strip{ grid-template-columns: 1fr 1fr; }
   .workspace{ grid-template-columns: minmax(0, 1fr); }
   .inspector{ position: static; max-height: none; }
@@ -788,6 +883,7 @@ summary{ min-height: 44px; display: inline-flex; align-items: center; border: 1p
 
 @media (max-width: 640px){
   main{ padding: 12px 12px 32px; }
+  .proof-metrics{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .status-strip{ grid-template-columns: minmax(0, 1fr) minmax(76px, auto); }
   .metrics, .notices{ grid-column: 1 / -1; }
   .risk{ max-width: 104px; }
@@ -805,4 +901,5 @@ summary{ min-height: 44px; display: inline-flex; align-items: center; border: 1p
 
 @media (max-width: 374px){
   #scenarios{ grid-template-columns: minmax(0, 1fr); }
+  .proof-metrics{ grid-template-columns: minmax(0, 1fr); }
 }
